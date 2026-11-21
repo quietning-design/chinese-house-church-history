@@ -1,0 +1,25 @@
+{
+  "name": "背负十架 · 中国家庭教会史 小组共学",
+  "short_name": "背负十架",
+  "description": "《背负十架：中国家庭教会史（1807–2018）》十周小组共学：章节导读、200年大事年表、PPT 下载与每章在线测试。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#2c1644",
+  "background_color": "#faf8f5",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
