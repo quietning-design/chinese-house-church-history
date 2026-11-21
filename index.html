@@ -2,9 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>背负十架 · 中国家庭教会史 小组共学</title>
-  <meta name="description" content="《背负十架：中国家庭教会史（1807–2018）》十周小组共学：章节导读、PPT 下载与每章在线测试。">
+  <meta name="description" content="《背负十架：中国家庭教会史（1807–2018）》十周小组共学：章节导读、200年大事年表、PPT 下载与每章在线测试。">
   <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -13,14 +13,31 @@
       <span class="brand-cross">✝</span>
       <span class="brand-text">背负十架 <small>中国家庭教会史 · 小组共学</small></span>
     </a>
+    <button class="font-toggle" id="fontToggle" type="button" aria-label="切换字号">A 标准字</button>
   </header>
 
   <main id="app" class="container"></main>
 
   <footer class="footer">
     <p>内容依据王怡牧师《背负十架：中国家庭教会史（1807年–2018年）》整理，仅供教会团契小组内部学习使用。</p>
-    <p>测试成绩只保存在你自己的浏览器中。</p>
+    <p>测试成绩与行动打卡只保存在你自己的浏览器中。</p>
   </footer>
+
+  <!-- 回到顶部悬浮按钮 -->
+  <button class="back-top" id="backTop" type="button" aria-label="回到顶部">↑</button>
+
+  <!-- 专注朗读弹窗（用于主日现场齐读原文 / 结束祷告） -->
+  <div class="focus-modal" id="focusModal" aria-hidden="true">
+    <div class="focus-bar">
+      <span class="focus-title" id="focusTitle">专注朗读</span>
+      <div class="focus-controls">
+        <button type="button" class="focus-btn" id="focusDec">A-</button>
+        <button type="button" class="focus-btn" id="focusInc">A+</button>
+        <button type="button" class="focus-btn close" id="focusClose">关闭</button>
+      </div>
+    </div>
+    <div class="focus-body" id="focusBody"></div>
+  </div>
 
   <!-- 页面底端常驻导航栏（移动端友好，沉浸式体验） -->
   <nav class="bottom-nav">
@@ -30,7 +47,7 @@
     </a>
     <a href="#/plan" class="nav-item">
       <span class="icon">📅</span>
-      <span class="txt">方案</span>
+      <span class="txt">方案·年表</span>
     </a>
     <a href="#/downloads" class="nav-item">
       <span class="icon">📥</span>
