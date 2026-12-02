@@ -1,4 +1,4 @@
-/* 背负十架 · 小组共学网站 —— 单页应用（移动端优先版） */
+/* 背负十架 · 小组共学网站 —— 单页应用（移动端优先 + 全文阅读与断点续读） */
 (function () {
   "use strict";
 
@@ -8,6 +8,12 @@
   var ACTION_KEY = "bfsj_actions_v1";
   var FONT_KEY = "bfsj_font_v1";
   var LAST_CH_KEY = "bfsj_last_ch_v1";
+  var READ_POS_KEY = "bfsj_read_pos_v1";
+  var LAST_READ_KEY = "bfsj_last_read_v1";
+  var READ_THEME_KEY = "bfsj_read_theme_v1";
+
+  var readerScrollCleanup = null;
+  var activeToastTimer = null;
 
   /* ---------------- 工具与存储 ---------------- */
   function esc(s) {
@@ -55,6 +61,38 @@
     CH.forEach(function (c) { sum += countChapterActions(c.week_num, a); });
     return sum;
   }
+  function loadReadPositions() { return loadJSON(READ_POS_KEY); }
+  function saveReadPosition(chNum, pos) {
+    var all = loadReadPositions();
+    var prev = all[chNum] || {};
+    all[chNum] = {
+      pidx: pos.pidx,
+      pct: pos.pct,
+      maxPct: Math.max(prev.maxPct || 0, pos.pct),
+      page: pos.page,
+      snippet: pos.snippet,
+      at: new Date().toISOString()
+    };
+    saveJSON(READ_POS_KEY, all);
+    try { localStorage.setItem(LAST_READ_KEY, String(chNum)); } catch (e) {}
+  }
+  function getLastReadChapter() {
+    try {
+      var n = parseInt(localStorage.getItem(LAST_READ_KEY), 10);
+      if (n >= 1 && n <= CH.length) return n;
+    } catch (e) {}
+    return 1;
+  }
+  function getLastReadInfo() {
+    var positions = loadReadPositions();
+    var n = getLastReadChapter();
+    if (positions[n]) return { ch: n, pos: positions[n] };
+    var keys = Object.keys(positions);
+    if (!keys.length) return null;
+    keys.sort(function (a, b) { return (positions[b].at || "").localeCompare(positions[a].at || ""); });
+    var bestCh = parseInt(keys[0], 10);
+    return { ch: bestCh, pos: positions[bestCh] };
+  }
   function getResumeChapter() {
     var scores = loadScores();
     for (var i = 1; i <= CH.length; i++) {
@@ -80,6 +118,48 @@
     var s = loadScores()[n];
     if (!s) return '<span class="badge">未测试</span>';
     return '<span class="badge done">最佳 ' + s.best + "/" + s.total + "</span>";
+  }
+  function readBadge(n, positions) {
+    var p = (positions || loadReadPositions())[n];
+    if (!p || !p.pct) return "";
+    if (p.pct >= 98 || (p.maxPct && p.maxPct >= 98)) return '<span class="badge read">全文已读完</span>';
+    return '<span class="badge read">全文已读 ' + p.pct + "%</span>";
+  }
+
+  /* 懒加载每章全文脚本（同时兼容 GitHub Pages 和本地双击 file:// 打开） */
+  function loadChapterBook(n, cb) {
+    window.BOOK_CHAPTERS = window.BOOK_CHAPTERS || {};
+    if (window.BOOK_CHAPTERS[n]) {
+      cb(null, window.BOOK_CHAPTERS[n]);
+      return;
+    }
+    var script = document.createElement("script");
+    script.src = "assets/book/ch" + n + ".js";
+    script.onload = function () {
+      if (window.BOOK_CHAPTERS[n]) cb(null, window.BOOK_CHAPTERS[n]);
+      else cb(new Error("章节数据为空"));
+    };
+    script.onerror = function () { cb(new Error("加载失败")); };
+    document.head.appendChild(script);
+  }
+
+  function cleanupReader() {
+    if (readerScrollCleanup) {
+      readerScrollCleanup();
+      readerScrollCleanup = null;
+    }
+    document.body.classList.remove("book-dark");
+    var oldToast = document.getElementById("resumeToast");
+    if (oldToast) oldToast.remove();
+    if (activeToastTimer) { clearTimeout(activeToastTimer); activeToastTimer = null; }
+  }
+
+  function applyReaderTheme(isDark) {
+    document.body.classList.toggle("book-dark", !!isDark);
+    try { localStorage.setItem(READ_THEME_KEY, isDark ? "dark" : "light"); } catch (e) {}
+  }
+  function isReaderDark() {
+    try { return localStorage.getItem(READ_THEME_KEY) === "dark"; } catch (e) { return false; }
   }
 
   /* ---------------- 字号切换 & 回到顶部 & 专注朗读 ---------------- */
@@ -149,42 +229,240 @@
   function renderHome() {
     var scores = loadScores();
     var acts = loadActions();
+    var positions = loadReadPositions();
     var done = Object.keys(scores).length;
     var actDone = countTotalActions(acts);
     var resumeCh = getResumeChapter();
+    var lastRead = getLastReadInfo();
     var isStarted = done > 0 || actDone > 0;
     var totalQ = CH.reduce(function (a, c) { return a + (c.quiz ? c.quiz.length : 0); }, 0);
 
     var html = '<section class="hero">' +
       "<h1>背负十架</h1>" +
       '<p class="sub">中国家庭教会史（1807年–2018年）· 十周小组共学</p>' +
-      "<p>每周主日下午共学 95 分钟：脉络串讲 → 齐读原文 → 深度讨论 → 行动挑战与回应祷告。随时用手机预习导读、打卡行动、在线自测。</p>" +
+      "<p>全书 10 章全文在线阅读（自动记忆阅读位置），配套每章共学导读、现场 PPT 下载与 100 道在线自测。</p>" +
       '<div class="hero-stats">' +
-      "<span>📖 10 章 · 10 周</span>" +
+      "<span>📖 10 章全文 · 自动续读</span>" +
       "<span>📝 测试 " + done + "/" + CH.length + " 章（共" + totalQ + "题）</span>" +
       "<span>✅ 行动打卡 " + actDone + "/" + (CH.length * 2) + "</span></div>" +
       '<div class="actions" style="margin-top:18px">' +
-      '<a class="btn gold" href="#/ch/' + resumeCh + '">' + (isStarted ? "继续第 " + resumeCh + " 周学习 →" : "从第一章开始 →") + "</a>" +
-      '<a class="btn ghost-light" href="#/plan/timeline">🕰 200年大事年表</a></div>' +
+      '<a class="btn gold" href="#/read/' + (lastRead ? lastRead.ch : 1) + '">' +
+      (lastRead ? "📖 继续读第 " + lastRead.ch + " 章全文 →" : "📖 开始阅读第一章全文 →") + "</a>" +
+      '<a class="btn ghost-light" href="#/ch/' + resumeCh + '">' +
+      (isStarted ? "🧭 第 " + resumeCh + " 周导读" : "🧭 查看第一章导读") + "</a></div>" +
       "</section>";
+
+    if (lastRead && CH[lastRead.ch - 1]) {
+      var lc = CH[lastRead.ch - 1];
+      html += '<a class="resume-card" href="#/read/' + lastRead.ch + '">' +
+        '<div class="rc-main">' +
+          '<div class="rc-tag">🔖 上次阅读位置 · 第 ' + lastRead.ch + " 章 · 已读 " + (lastRead.pos.pct || 0) + "%（P." + (lastRead.pos.page || "") + "）</div>" +
+          '<div class="rc-title">' + esc(lc.ch_title) + "</div>" +
+          '<p class="rc-snip">' + esc(lastRead.pos.snippet || "点击接着上次位置继续阅读") + "</p>" +
+        '</div><span class="rc-go">续读 →</span></a>';
+    }
 
     html += '<h2 class="section-title">十周章节</h2><div class="grid">';
     CH.forEach(function (c) {
       var n = c.week_num;
       var aCnt = countChapterActions(n, acts);
       html += '<div class="card">' +
-        '<div class="week">第 ' + n + " 周</div>" +
+        '<div class="week">第 ' + n + " 周" + (c.book_words ? " · 约 " + Math.round(c.book_words / 1000) / 10 + " 万字" : "") + "</div>" +
         "<h3>" + esc(c.ch_title) + "</h3>" +
         '<p class="subtitle">' + esc(c.subtitle) + "</p>" +
-        '<div class="meta"><span>原书 ' + esc(c.page_range) + "</span>" + quizBadge(n) +
+        '<div class="meta"><span>原书 ' + esc(c.page_range) + "</span>" +
+        readBadge(n, positions) + quizBadge(n) +
         (aCnt > 0 ? '<span class="badge act">行动 ' + aCnt + "/2</span>" : "") + "</div>" +
         '<div class="actions">' +
-        '<a class="btn primary" href="#/ch/' + n + '">📖 阅读导读</a>' +
-        '<a class="btn" href="#/quiz/' + n + '">📝 章节测试</a>' +
+        '<a class="btn primary" href="#/read/' + n + '">📖 全文</a>' +
+        '<a class="btn" href="#/ch/' + n + '">🧭 导读</a>' +
+        '<a class="btn" href="#/quiz/' + n + '">📝 测试</a>' +
         "</div></div>";
     });
     html += "</div>";
     app.innerHTML = html;
+  }
+
+  /* ---------------- 全文阅读器（精确段落断点续读 + 小节目录 + 夜间模式） ---------------- */
+  function renderBookReader(n) {
+    if (!n || isNaN(n)) n = getLastReadChapter();
+    var c = CH[n - 1];
+    if (!c) return notFound();
+
+    applyReaderTheme(isReaderDark());
+    var savedPos = loadReadPositions()[n] || null;
+    var initPct = savedPos ? (savedPos.pct || 0) : 0;
+
+    app.innerHTML =
+      '<div class="book-bar">' +
+        '<div class="book-bar-row">' +
+          '<div class="book-bar-left">' +
+            '<a class="book-tool-btn" href="#/ch/' + n + '">← 导读</a>' +
+            '<span class="book-bar-info">第 ' + n + ' 章<span class="book-bar-pct" id="bookPct">' + initPct + '%</span></span>' +
+          '</div>' +
+          '<div class="book-bar-right">' +
+            '<button type="button" class="book-tool-btn" id="bookTocBtn">📑 目录</button>' +
+            '<button type="button" class="book-tool-btn" id="bookThemeBtn">' + (isReaderDark() ? "☀️ 日间" : "🌙 夜间") + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="book-progress-track"><div class="book-progress-fill" id="bookProgFill" style="width:' + initPct + '%"></div></div>' +
+      '</div>' +
+      '<div class="book-shell">' +
+        '<div class="book-header">' +
+          '<div class="wk">全文阅读 · 第 ' + n + ' 章 / 共 ' + CH.length + ' 章</div>' +
+          '<h1>' + esc(c.ch_title) + '</h1>' +
+          '<p class="sub">' + esc(c.subtitle) + '</p>' +
+          '<div class="bmeta"><span>原书 ' + esc(c.page_range) + '</span>' +
+          (c.book_words ? '<span>全章约 ' + c.book_words.toLocaleString() + ' 字</span>' : '') +
+          '<span>自动保存阅读位置</span></div>' +
+        '</div>' +
+        '<article class="book-article" id="bookArticle"><div class="empty">正在加载本章全文……</div></article>' +
+        '<div class="pager" style="margin-top:18px">' +
+          (n > 1 ? '<a class="btn" href="#/read/' + (n - 1) + '">← 第 ' + (n - 1) + ' 章全文</a>' : '') +
+          '<a class="btn" href="#/ch/' + n + '">🧭 本章导读</a>' +
+          '<a class="btn primary" href="#/quiz/' + n + '">📝 本章测试</a>' +
+          (n < CH.length ? '<a class="btn gold" href="#/read/' + (n + 1) + '">第 ' + (n + 1) + ' 章全文 →</a>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="book-drawer-mask" id="bookDrawerMask">' +
+        '<div class="book-drawer">' +
+          '<div class="book-drawer-head"><b>第 ' + n + ' 章小节目录</b><button type="button" class="book-tool-btn" id="bookDrawerClose">关闭</button></div>' +
+          '<div class="book-drawer-list" id="bookDrawerList"></div>' +
+          '<div class="book-drawer-ch">' +
+            CH.map(function (ch) {
+              return '<a href="#/read/' + ch.week_num + '" class="' + (ch.week_num === n ? "cur" : "") + '">第' + ch.week_num + "章</a>";
+            }).join("") +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var themeBtn = document.getElementById("bookThemeBtn");
+    themeBtn.onclick = function () {
+      var nextDark = !document.body.classList.contains("book-dark");
+      applyReaderTheme(nextDark);
+      themeBtn.textContent = nextDark ? "☀️ 日间" : "🌙 夜间";
+    };
+
+    var mask = document.getElementById("bookDrawerMask");
+    document.getElementById("bookTocBtn").onclick = function () { mask.classList.add("open"); };
+    document.getElementById("bookDrawerClose").onclick = function () { mask.classList.remove("open"); };
+    mask.onclick = function (e) { if (e.target === mask) mask.classList.remove("open"); };
+
+    loadChapterBook(n, function (err, blocks) {
+      var article = document.getElementById("bookArticle");
+      if (!article) return; // 用户已切走路由
+      if (err || !blocks || !blocks.length) {
+        article.innerHTML = '<div class="empty">本章全文加载失败，请刷新重试。</div>';
+        return;
+      }
+
+      var lastPage = null;
+      var headings = [];
+      var html = blocks.map(function (b, idx) {
+        var sep = "";
+        if (b.p && b.p !== lastPage) {
+          sep = '<div class="book-page-sep">原书 P.' + b.p + "</div>";
+          lastPage = b.p;
+        }
+        if (b.t === "h") {
+          headings.push({ idx: idx, text: b.v, page: b.p });
+          return sep + '<h2 class="book-h" data-pidx="' + idx + '" data-page="' + b.p + '">' + esc(b.v) + "</h2>";
+        }
+        if (b.t === "q") {
+          return sep + '<div class="book-q" data-pidx="' + idx + '" data-page="' + b.p + '">' + nl(b.v) + "</div>";
+        }
+        return sep + '<p class="book-p" data-pidx="' + idx + '" data-page="' + b.p + '">' + esc(b.v) + "</p>";
+      }).join("");
+      article.innerHTML = html;
+
+      // 填充小节目录
+      var drawerList = document.getElementById("bookDrawerList");
+      if (headings.length) {
+        drawerList.innerHTML = headings.map(function (hd) {
+          return '<button type="button" data-jump="' + hd.idx + '"><span>' + esc(hd.text) + '</span><span class="p">P.' + hd.page + "</span></button>";
+        }).join("");
+      } else {
+        drawerList.innerHTML = '<button type="button" data-jump="0"><span>从本章开头阅读</span><span class="p">P.' + (blocks[0].p || "") + "</span></button>";
+      }
+      drawerList.querySelectorAll("button").forEach(function (btn) {
+        btn.onclick = function () {
+          var targetIdx = parseInt(btn.getAttribute("data-jump"), 10);
+          mask.classList.remove("open");
+          var targetEl = article.querySelector('[data-pidx="' + targetIdx + '"]');
+          if (targetEl) targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        };
+      });
+
+      var nodes = Array.prototype.slice.call(article.querySelectorAll("[data-pidx]"));
+      var pctEl = document.getElementById("bookPct");
+      var fillEl = document.getElementById("bookProgFill");
+
+      function showResumeToast(pos) {
+        var old = document.getElementById("resumeToast");
+        if (old) old.remove();
+        var toast = document.createElement("div");
+        toast.className = "resume-toast";
+        toast.id = "resumeToast";
+        toast.innerHTML = '<span>已回到上次位置（' + pos.pct + '% · P.' + (pos.page || "") + '）</span><button type="button" id="restartChBtn">从头读</button>';
+        document.body.appendChild(toast);
+        document.getElementById("restartChBtn").onclick = function () {
+          toast.remove();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          saveReadPosition(n, { pidx: 0, pct: 0, page: blocks[0].p, snippet: blocks[0].v.slice(0, 28) });
+        };
+        activeToastTimer = setTimeout(function () { if (toast.parentNode) toast.remove(); }, 5000);
+      }
+
+      // 如果有上次阅读位置（且不是章首），自动跳转到上次段落并高亮提示
+      if (savedPos && savedPos.pidx > 0 && savedPos.pidx < nodes.length) {
+        var target = nodes[savedPos.pidx];
+        setTimeout(function () {
+          target.scrollIntoView({ behavior: "auto", block: "start" });
+          target.classList.add("resume-flash");
+          setTimeout(function () { target.classList.remove("resume-flash"); }, 2200);
+          showResumeToast(savedPos);
+        }, 60);
+      } else {
+        // 首次打开记录一次
+        saveReadPosition(n, { pidx: 0, pct: 0, page: blocks[0].p, snippet: blocks[0].v.slice(0, 28) });
+      }
+
+      // 实时节流记录当前阅读段落与进度
+      var timer = null;
+      function recordCurrent() {
+        var offsetTop = 116;
+        var currentIdx = 0;
+        for (var i = 0; i < nodes.length; i++) {
+          var rect = nodes[i].getBoundingClientRect();
+          if (rect.top <= offsetTop + 20) currentIdx = i;
+          else break;
+        }
+        var nearBottom = (window.innerHeight + window.scrollY) >= (document.documentElement.scrollHeight - 110);
+        var pct = nearBottom ? 100 : Math.min(99, Math.round(((currentIdx + 1) / nodes.length) * 100));
+        if (window.scrollY < 40) { currentIdx = 0; pct = 0; }
+        if (pctEl) pctEl.textContent = pct + "%";
+        if (fillEl) fillEl.style.width = pct + "%";
+        var blk = blocks[currentIdx] || blocks[0];
+        saveReadPosition(n, {
+          pidx: currentIdx,
+          pct: pct,
+          page: blk.p,
+          snippet: blk.v.slice(0, 30)
+        });
+      }
+      function onScroll() {
+        if (timer) return;
+        timer = setTimeout(function () {
+          timer = null;
+          recordCurrent();
+        }, 260);
+      }
+      window.addEventListener("scroll", onScroll, { passive: true });
+      readerScrollCleanup = function () {
+        window.removeEventListener("scroll", onScroll);
+        if (timer) clearTimeout(timer);
+      };
+    });
   }
 
   /* ---------------- 学习方案 & 200年总年表 ---------------- */
@@ -206,7 +484,7 @@
         '<div><b>⑤ 行动与祷告</b><span class="min">10 分钟</span><br>认领本周行动挑战 + 7分钟分组代祷 + 3分钟同读结束祷告</div>' +
         "</div></div>";
 
-      out += '<div class="note"><b>使用建议：</b>组员周中在手机上预习导读并打卡行动；聚会后完成 10 题在线自测巩固记忆；带领人可到「PPT」页下载投屏课件。</div>';
+      out += '<div class="note"><b>使用建议：</b>组员周中可在手机上直接阅读各章全文（自动记住上次读到的位置），聚会前浏览导读，聚会后完成 10 题自测。带领人可到「PPT」页下载投屏课件。</div>';
       out += '<h2 class="section-title">十周进度卡片</h2><div class="list-cards">';
       CH.forEach(function (c) {
         out += '<div class="item-card">' +
@@ -214,7 +492,8 @@
           "<h3>" + esc(c.ch_title) + "</h3>" +
           '<p class="desc">' + esc(c.subtitle) + "</p>" +
           '<div class="foot">' + quizBadge(c.week_num) +
-          '<div class="actions" style="margin:0"><a class="btn sm primary" href="#/ch/' + c.week_num + '">📖 阅读</a>' +
+          '<div class="actions" style="margin:0"><a class="btn sm primary" href="#/read/' + c.week_num + '">📖 全文</a>' +
+          '<a class="btn sm" href="#/ch/' + c.week_num + '">🧭 导读</a>' +
           '<a class="btn sm" href="#/quiz/' + c.week_num + '">📝 测试</a></div></div></div>';
       });
       out += "</div>";
@@ -276,7 +555,7 @@
         '<h3>' + esc(c.ch_title) + '</h3>' +
         '<p class="desc">' + esc(c.subtitle) + '</p>' +
         '<div class="foot">' +
-        '<a class="btn sm" href="#/ch/' + c.week_num + '">📖 手机导读</a>' +
+        '<a class="btn sm" href="#/read/' + c.week_num + '">📖 手机全文</a>' +
         pptBtn(c, "primary sm") +
         '</div></div>';
     });
@@ -284,13 +563,15 @@
     app.innerHTML = html;
   }
 
-  /* ---------------- 进度页（测试 + 行动打卡双统计） ---------------- */
+  /* ---------------- 进度页（全文进度 + 测试 + 行动打卡） ---------------- */
   function renderProgress() {
     var s = loadScores();
     var acts = loadActions();
+    var positions = loadReadPositions();
     var testedCount = 0;
     var totalQuestions = 0;
     var totalCorrect = 0;
+    var readDoneCount = 0;
     CH.forEach(function (c) {
       var r = s[c.week_num];
       if (r) {
@@ -298,20 +579,24 @@
         totalQuestions += r.total;
         totalCorrect += r.best;
       }
+      var rp = positions[c.week_num];
+      if (rp && (rp.pct >= 98 || (rp.maxPct && rp.maxPct >= 98))) readDoneCount++;
     });
     var totalAct = countTotalActions(acts);
 
     var html = '<h2 class="section-title" style="margin-top:4px">我的学习进度</h2>';
     html += '<div class="progress-summary">' +
+      '<div class="stat-card"><div class="num">' + readDoneCount + ' / ' + CH.length + '</div><div class="lbl">全文已读完</div></div>' +
       '<div class="stat-card"><div class="num">' + testedCount + ' / ' + CH.length + '</div><div class="lbl">已测章节</div></div>' +
-      '<div class="stat-card"><div class="num">' + (testedCount ? Math.round((totalCorrect / totalQuestions) * 100) + '%' : '—') + '</div><div class="lbl">综合正确率</div></div>' +
-      '<div class="stat-card"><div class="num">' + totalCorrect + ' / ' + (testedCount ? totalQuestions : 0) + '</div><div class="lbl">最佳总得分</div></div>' +
+      '<div class="stat-card"><div class="num">' + (testedCount ? Math.round((totalCorrect / totalQuestions) * 100) + '%' : '—') + '</div><div class="lbl">测试正确率</div></div>' +
       '<div class="stat-card"><div class="num">' + totalAct + ' / ' + (CH.length * 2) + '</div><div class="lbl">行动打卡</div></div>' +
       '</div>';
 
     html += '<div class="progress-list">';
     CH.forEach(function (c) {
       var r = s[c.week_num];
+      var rp = positions[c.week_num];
+      var readPct = rp ? Math.max(rp.pct || 0, rp.maxPct || 0) : 0;
       var aCnt = countChapterActions(c.week_num, acts);
       var isDone = !!r;
       var scorePct = r ? Math.round((r.best / r.total) * 100) : 0;
@@ -319,40 +604,43 @@
 
       html += '<div class="progress-card ' + statusClass + '">' +
         '<div class="card-top">' +
-          '<div class="ch-badge">第 ' + c.week_num + ' 周 · 行动打卡 ' + aCnt + '/2</div>' +
+          '<div class="ch-badge">第 ' + c.week_num + ' 周 · 全文 ' + readPct + '% · 行动 ' + aCnt + '/2</div>' +
           '<div class="score-pill">' + (r ? r.best + ' / ' + r.total + ' 题' : '未测试') + '</div>' +
         '</div>' +
         '<h3 class="ch-title">' + esc(c.ch_title) + '</h3>' +
         '<p class="ch-sub">' + esc(c.subtitle) + '</p>' +
-        '<div class="card-bar"><div class="fill" style="width:' + scorePct + '%"></div></div>' +
+        '<div class="card-bar"><div class="fill" style="width:' + (isDone ? scorePct : readPct) + '%"></div></div>' +
         '<div class="card-footer">' +
-          '<span class="attempts-text">' + (r ? '已测 ' + r.attempts + ' 次 · 最近 ' + r.last + '/' + r.total : '学完本章后可自测') + '</span>' +
+          '<span class="attempts-text">' + (r ? '已测 ' + r.attempts + ' 次 · 最近 ' + r.last + '/' + r.total : (readPct > 0 ? '上次读到 P.' + (rp.page || "") : '尚未开始')) + '</span>' +
           '<div class="actions" style="margin:0">' +
-            '<a class="btn sm" href="#/ch/' + c.week_num + '">阅读</a>' +
-            '<a class="btn sm ' + (isDone ? 'primary' : 'gold') + '" href="#/quiz/' + c.week_num + '">' + (isDone ? '再测一次' : '开始测试') + '</a>' +
+            '<a class="btn sm" href="#/read/' + c.week_num + '">' + (readPct > 0 && readPct < 98 ? '续读全文' : '读全文') + '</a>' +
+            '<a class="btn sm ' + (isDone ? 'primary' : 'gold') + '" href="#/quiz/' + c.week_num + '">' + (isDone ? '再测' : '测试') + '</a>' +
           '</div>' +
         '</div>' +
       '</div>';
     });
     html += '</div>';
 
-    html += '<div class="actions" style="margin-top:24px;justify-content:center"><button class="btn sm" id="reset">清除本设备测试与打卡记录</button></div>';
+    html += '<div class="actions" style="margin-top:24px;justify-content:center"><button class="btn sm" id="reset">清除本设备全部记录</button></div>';
     app.innerHTML = html;
     document.getElementById("reset").onclick = function () {
-      if (confirm("确定清除本浏览器中的全部测试成绩与行动打卡记录？")) {
+      if (confirm("确定清除本浏览器中的全部测试成绩、行动打卡与阅读位置记录？")) {
         localStorage.removeItem(STORE_KEY);
         localStorage.removeItem(ACTION_KEY);
+        localStorage.removeItem(READ_POS_KEY);
+        localStorage.removeItem(LAST_READ_KEY);
         renderProgress();
       }
     };
   }
 
-  /* ---------------- 章节阅读（吸顶快捷标签 + 折叠主持流程 + 行动打卡 + 专注朗读） ---------------- */
+  /* ---------------- 章节导读（吸顶快捷标签 + 折叠主持流程 + 行动打卡 + 专注朗读） ---------------- */
   function renderChapter(n) {
     var c = CH[n - 1];
     if (!c) return notFound();
     try { localStorage.setItem(LAST_CH_KEY, String(n)); } catch (e) {}
     var acts = loadActions();
+    var rp = loadReadPositions()[n];
 
     var sec = [
       ["sec-context", "历史脉络"],
@@ -363,22 +651,24 @@
       ["sec-next", n < CH.length ? "下周预习" : "课程总结"]
     ];
 
-    // 桌面侧栏目录
     var toc = '<aside class="toc"><b>第 ' + n + " 周 · 目录</b>" +
       sec.map(function (s) { return '<a href="#/ch/' + n + "/" + s[0] + '">' + s[1] + "</a>"; }).join("") +
-      '<div class="toc-actions"><a class="btn primary sm" href="#/quiz/' + n + '">📝 本章测试</a>' + pptBtn(c, "sm") + "</div></aside>";
+      '<div class="toc-actions">' +
+      '<a class="btn gold sm" href="#/read/' + n + '">📖 阅读本章全文</a>' +
+      '<a class="btn primary sm" href="#/quiz/' + n + '">📝 本章测试</a>' + pptBtn(c, "sm") + "</div></aside>";
 
-    // 手机吸顶横向标签栏
     var pillNav = '<div class="mobile-pill-nav">' +
+      '<a class="accent" href="#/read/' + n + '">📖 全文' + (rp && rp.pct ? " " + rp.pct + "%" : "") + '</a>' +
       sec.map(function (s) { return '<a href="#/ch/' + n + "/" + s[0] + '">' + s[1] + "</a>"; }).join("") +
       '<a class="accent" href="#/quiz/' + n + '">📝 测试</a>' +
       "</div>";
 
     var h = '<div class="ch-head"><div class="week">第 ' + n + " 周 / 共 " + CH.length + " 周 · 原书 " + esc(c.page_range) + "</div>" +
       "<h1>" + esc(c.ch_title) + "</h1><p>" + esc(c.subtitle) + "</p>" +
-      '<div class="actions" style="margin-top:14px"><a class="btn gold sm" href="#/quiz/' + n + '">📝 本章测试</a>' + pptBtn(c, "sm") + "</div></div>";
+      '<div class="actions" style="margin-top:14px">' +
+      '<a class="btn gold sm" href="#/read/' + n + '">' + (rp && rp.pct > 0 ? "📖 续读全文（" + rp.pct + "%）" : "📖 阅读本章全文") + "</a>" +
+      '<a class="btn sm" href="#/quiz/' + n + '">📝 本章测试</a>' + pptBtn(c, "sm") + "</div></div>";
 
-    // 默认折叠的带领人/现场流程与破冰
     h += '<details class="leader-fold"><summary>📋 现场聚会流程（95分钟）与破冰提问</summary><div class="fold-inner">' +
       '<div class="schedule">' +
       '<div><b>① 敬拜破冰</b><span class="min">10 分钟</span><br>' + nl(c.schedule_step1_desc) + "</div>" +
@@ -389,7 +679,6 @@
       '<h4 style="margin-top:14px">💬 敬拜破冰提问</h4><div class="banner">' + nl(c.icebreaker_questions) + "</div>" +
       "</div></details>";
 
-    // 历史脉络
     var ctx = "<h3>" + esc(c.s3_title) + '</h3><div class="timeline">' +
       (c.s3_milestones || []).map(function (m, i) {
         return '<div class="milestone' + (i % 2 ? " alt" : "") + '"><div class="yr">' + esc(m[0]) +
@@ -405,12 +694,11 @@
       twoCols(c.s6_left_header, c.s6_left_bullets, c.s6_right_header, c.s6_right_bullets);
     h += block("sec-context", "历史脉络串讲", "10 分钟", ctx);
 
-    // 齐读原文（带大字朗读按钮）
     var rd = "<h3>" + esc(c.s7_title) + "</h3>" + reading(c.reading_1) + reading(c.reading_2) +
-      "<h3>" + esc(c.s8_title) + "</h3>" + reading(c.reading_3) + reading(c.reading_4);
-    h += block("sec-reading", "齐读原文", "20 分钟", rd, '<button type="button" class="btn sm" id="focusReadingBtn">🔍 大字朗读</button>');
+      "<h3>" + esc(c.s8_title) + "</h3>" + reading(c.reading_3) + reading(c.reading_4) +
+      '<div class="actions" style="margin-top:14px"><a class="btn gold sm" href="#/read/' + n + '">📖 阅读本章完整原文（' + esc(c.page_range) + '）→</a></div>';
+    h += block("sec-reading", "齐读原文选段", "20 分钟", rd, '<button type="button" class="btn sm" id="focusReadingBtn">🔍 大字朗读</button>');
 
-    // 深度讨论
     var ds = (c.discussions || []).map(function (d) {
       return '<div class="discussion"><h3>' + esc(d.title) + '</h3><div class="banner">' + nl(d.banner) + "</div>" +
         "<h4>" + esc(d.q1_title) + "</h4>" + bullets(d.q1_bullets) +
@@ -418,7 +706,6 @@
     }).join("");
     h += block("sec-discuss", "深度讨论", "45 分钟", ds);
 
-    // 行动挑战（可勾选打卡）
     var ac = [c.challenge_1, c.challenge_2].filter(Boolean).map(function (x, idx) {
       var ci = idx + 1;
       var isChk = !!acts[n + "_" + ci];
@@ -429,25 +716,23 @@
     }).join("");
     h += block("sec-action", "本周行动挑战", "可打卡", ac);
 
-    // 回应祷告（带大字朗读按钮）
     h += block("sec-prayer", "回应祷告", "10 分钟",
       '<div class="banner">' + nl(c.prayer_guide) + '</div><div class="prayer"><div class="pt">' +
       esc(c.closing_prayer_title) + "</div>" + nl(c.closing_prayer_text) + "</div>",
       '<button type="button" class="btn sm" id="focusPrayerBtn">🔍 大字同读</button>');
 
-    // 下周预习
     h += block("sec-next", c.s14_title || "下周预习", "",
       '<p class="ref">' + esc(c.s14_ref) + "</p><p><b>" + esc(c.s14_heading) + "</b></p>" + bullets(c.s14_bullets));
 
     h += '<div class="pager">' +
       (n > 1 ? '<a class="btn" href="#/ch/' + (n - 1) + '">← 第 ' + (n - 1) + " 章</a>" : "") +
-      '<a class="btn primary" href="#/quiz/' + n + '">完成阅读，去做本章测试 →</a>' +
+      '<a class="btn gold" href="#/read/' + n + '">📖 阅读本章全文</a>' +
+      '<a class="btn primary" href="#/quiz/' + n + '">去做本章测试 →</a>' +
       (n < CH.length ? '<a class="btn" href="#/ch/' + (n + 1) + '">第 ' + (n + 1) + " 章 →</a>" : "") +
       "</div>";
 
     app.innerHTML = pillNav + '<div class="reader">' + toc + "<div>" + h + "</div></div>";
 
-    // 绑定行动打卡事件
     app.querySelectorAll(".chg-cb").forEach(function (cb) {
       cb.addEventListener("change", function () {
         var ci = parseInt(cb.getAttribute("data-ci"), 10);
@@ -458,7 +743,6 @@
       });
     });
 
-    // 绑定大字朗读弹窗
     document.getElementById("focusReadingBtn").onclick = function () {
       var list = [c.reading_1, c.reading_2, c.reading_3, c.reading_4].filter(Boolean);
       var fHtml = list.map(function (r) {
@@ -505,7 +789,8 @@
     var h = '<div class="quiz-head"><div><h2 class="section-title" style="margin:0 0 4px">第 ' + n + " 章测试 · " +
       esc(chTitle(c)) + '</h2><p class="ref">共 ' + qs.length + " 题单选 · 原书 " + esc(c.page_range) +
       (prev ? " · 最佳：" + prev.best + "/" + prev.total : "") + "</p></div>" +
-      '<div class="actions" style="margin:0"><a class="btn sm" href="#/ch/' + n + '">📖 回看本章</a></div></div>';
+      '<div class="actions" style="margin:0"><a class="btn sm" href="#/read/' + n + '">📖 读全文</a>' +
+      '<a class="btn sm" href="#/ch/' + n + '">🧭 看导读</a></div></div>';
 
     h += '<div class="subtabs" id="quizModeBar">' +
       '<button type="button" id="mAll" class="active">📋 全部展开</button>' +
@@ -611,7 +896,7 @@
       var msg = pct === 1 ? "满分！感谢主，你对本章掌握得非常扎实。" :
         pct >= 0.8 ? "很好！点击下方「只看错题」快速复习薄弱点。" :
         pct >= 0.6 ? "及格了，建议查看错题解析，巩固本章重点。" :
-        "建议回看本章导读与原文，再来挑战！";
+        "建议回看本章全文与导读，再来挑战！";
 
       var filterHtml = wrongIndices.length > 0
         ? '<div class="filter-bar"><button type="button" class="btn sm primary" id="fltAll">查看全部 (' + qs.length +
@@ -621,7 +906,7 @@
       document.getElementById("result").innerHTML = '<div class="result"><div class="score">' + score + " / " + qs.length +
         '</div><p class="msg">' + msg + '</p>' + filterHtml +
         '<div class="actions" style="justify-content:center;margin-top:12px">' +
-        (n < CH.length ? '<a class="btn primary" href="#/ch/' + (n + 1) + '">进入第 ' + (n + 1) + " 章 →</a>" :
+        (n < CH.length ? '<a class="btn primary" href="#/read/' + (n + 1) + '">阅读第 ' + (n + 1) + " 章全文 →</a>" :
           '<a class="btn primary" href="#/progress">查看全部进度</a>') + "</div></div>";
 
       if (wrongIndices.length > 0) {
@@ -652,17 +937,30 @@
 
   /* ---------------- 路由 ---------------- */
   function route() {
+    cleanupReader();
     var hash = location.hash || "#/";
     var parts = hash.replace(/^#\/?/, "").split("/");
-    var navKey = (parts[0] === "ch" || parts[0] === "quiz") ? "#/" : ("#/" + (parts[0] || ""));
+    var navKey = (parts[0] === "ch" || parts[0] === "quiz") ? "#/" :
+      (parts[0] === "read" ? "#/read" : ("#/" + (parts[0] || "")));
     setActive(navKey);
     var anchor = null;
-    if (parts[0] === "ch") { renderChapter(parseInt(parts[1], 10)); anchor = parts[2]; }
-    else if (parts[0] === "quiz") renderQuiz(parseInt(parts[1], 10));
-    else if (parts[0] === "plan") renderPlan(parts[1]);
-    else if (parts[0] === "downloads") renderDownloads();
-    else if (parts[0] === "progress") renderProgress();
-    else renderHome();
+    if (parts[0] === "read") {
+      renderBookReader(parseInt(parts[1], 10));
+      return;
+    } else if (parts[0] === "ch") {
+      renderChapter(parseInt(parts[1], 10));
+      anchor = parts[2];
+    } else if (parts[0] === "quiz") {
+      renderQuiz(parseInt(parts[1], 10));
+    } else if (parts[0] === "plan") {
+      renderPlan(parts[1]);
+    } else if (parts[0] === "downloads") {
+      renderDownloads();
+    } else if (parts[0] === "progress") {
+      renderProgress();
+    } else {
+      renderHome();
+    }
     if (anchor) {
       var el = document.getElementById(anchor);
       if (el) el.scrollIntoView({ behavior: "smooth" });
