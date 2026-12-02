@@ -11,6 +11,7 @@
   var READ_POS_KEY = "bfsj_read_pos_v1";
   var LAST_READ_KEY = "bfsj_last_read_v1";
   var READ_THEME_KEY = "bfsj_read_theme_v1";
+  var BOOK_FONT_KEY = "bfsj_book_font_v1";
 
   var readerScrollCleanup = null;
   var activeToastTimer = null;
@@ -161,6 +162,36 @@
   function isReaderDark() {
     try { return localStorage.getItem(READ_THEME_KEY) === "dark"; } catch (e) { return false; }
   }
+  function getBookFontSize() {
+    try {
+      var v = parseInt(localStorage.getItem(BOOK_FONT_KEY), 10);
+      if (v >= 16 && v <= 32) return v;
+    } catch (e) {}
+    return 18;
+  }
+  function setBookFontSize(sz) {
+    sz = Math.max(16, Math.min(32, sz));
+    try { localStorage.setItem(BOOK_FONT_KEY, String(sz)); } catch (e) {}
+    return sz;
+  }
+  function showBookToast(msg, actionText, actionFn) {
+    var old = document.getElementById("resumeToast");
+    if (old) old.remove();
+    if (activeToastTimer) { clearTimeout(activeToastTimer); activeToastTimer = null; }
+    var toast = document.createElement("div");
+    toast.className = "resume-toast";
+    toast.id = "resumeToast";
+    toast.innerHTML = "<span>" + esc(msg) + "</span>" +
+      (actionText ? '<button type="button" id="toastActBtn">' + esc(actionText) + "</button>" : "");
+    document.body.appendChild(toast);
+    if (actionText && actionFn) {
+      document.getElementById("toastActBtn").onclick = function () {
+        toast.remove();
+        actionFn();
+      };
+    }
+    activeToastTimer = setTimeout(function () { if (toast.parentNode) toast.remove(); }, actionText ? 5000 : 2200);
+  }
 
   /* ---------------- 字号切换 & 回到顶部 & 专注朗读 ---------------- */
   var fontModes = [
@@ -293,16 +324,20 @@
     var savedPos = loadReadPositions()[n] || null;
     var initPct = savedPos ? (savedPos.pct || 0) : 0;
 
+    var bookFs = getBookFontSize();
+
     app.innerHTML =
       '<div class="book-bar">' +
         '<div class="book-bar-row">' +
           '<div class="book-bar-left">' +
             '<a class="book-tool-btn" href="#/ch/' + n + '">← 导读</a>' +
-            '<span class="book-bar-info">第 ' + n + ' 章<span class="book-bar-pct" id="bookPct">' + initPct + '%</span></span>' +
+            '<span class="book-bar-info">第' + n + '章<span class="book-bar-pct" id="bookPct">' + initPct + '%</span></span>' +
           '</div>' +
           '<div class="book-bar-right">' +
-            '<button type="button" class="book-tool-btn" id="bookTocBtn">📑 目录</button>' +
-            '<button type="button" class="book-tool-btn" id="bookThemeBtn">' + (isReaderDark() ? "☀️ 日间" : "🌙 夜间") + '</button>' +
+            '<button type="button" class="book-tool-btn font-btn" id="bookFontDec" aria-label="缩小字体">字-</button>' +
+            '<button type="button" class="book-tool-btn font-btn" id="bookFontInc" aria-label="放大字体">字+</button>' +
+            '<button type="button" class="book-tool-btn" id="bookTocBtn">📑目录</button>' +
+            '<button type="button" class="book-tool-btn" id="bookThemeBtn" aria-label="切换日间夜间">' + (isReaderDark() ? "☀️" : "🌙") + '</button>' +
           '</div>' +
         '</div>' +
         '<div class="book-progress-track"><div class="book-progress-fill" id="bookProgFill" style="width:' + initPct + '%"></div></div>' +
@@ -314,9 +349,9 @@
           '<p class="sub">' + esc(c.subtitle) + '</p>' +
           '<div class="bmeta"><span>原书 ' + esc(c.page_range) + '</span>' +
           (c.book_words ? '<span>全章约 ' + c.book_words.toLocaleString() + ' 字</span>' : '') +
-          '<span>自动保存阅读位置</span></div>' +
+          '<span>点右上角「字+」可放大字体</span></div>' +
         '</div>' +
-        '<article class="book-article" id="bookArticle"><div class="empty">正在加载本章全文……</div></article>' +
+        '<article class="book-article" id="bookArticle" style="--book-fs:' + bookFs + 'px"><div class="empty">正在加载本章全文……</div></article>' +
         '<div class="pager" style="margin-top:18px">' +
           (n > 1 ? '<a class="btn" href="#/read/' + (n - 1) + '">← 第 ' + (n - 1) + ' 章全文</a>' : '') +
           '<a class="btn" href="#/ch/' + n + '">🧭 本章导读</a>' +
@@ -340,8 +375,31 @@
     themeBtn.onclick = function () {
       var nextDark = !document.body.classList.contains("book-dark");
       applyReaderTheme(nextDark);
-      themeBtn.textContent = nextDark ? "☀️ 日间" : "🌙 夜间";
+      themeBtn.textContent = nextDark ? "☀️" : "🌙";
     };
+
+    var decBtn = document.getElementById("bookFontDec");
+    var incBtn = document.getElementById("bookFontInc");
+    var articleEl = document.getElementById("bookArticle");
+    function syncFontButtons() {
+      decBtn.disabled = bookFs <= 16;
+      incBtn.disabled = bookFs >= 32;
+    }
+    function fontLabel(sz) {
+      if (sz >= 28) return "超大字";
+      if (sz >= 22) return "大字";
+      if (sz <= 16) return "偏小";
+      return "标准";
+    }
+    function updateBookFont(delta) {
+      bookFs = setBookFontSize(bookFs + delta);
+      articleEl.style.setProperty("--book-fs", bookFs + "px");
+      syncFontButtons();
+      showBookToast("当前阅读字号：" + bookFs + "px（" + fontLabel(bookFs) + "）");
+    }
+    syncFontButtons();
+    decBtn.onclick = function () { updateBookFont(-2); };
+    incBtn.onclick = function () { updateBookFont(2); };
 
     var mask = document.getElementById("bookDrawerMask");
     document.getElementById("bookTocBtn").onclick = function () { mask.classList.add("open"); };
