@@ -15,6 +15,88 @@
 
   var readerScrollCleanup = null;
   var activeToastTimer = null;
+  var deferredInstallPrompt = null;
+
+  function isStandaloneMode() {
+    return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+      window.navigator.standalone === true;
+  }
+
+  /* 注册轻量 Service Worker（支持安卓 Chrome/Edge 一键安装到桌面） */
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () {});
+    });
+  }
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    var btn = document.getElementById("homeInstallBtn");
+    if (btn) btn.textContent = "📲 一键添加到桌面";
+  });
+  window.addEventListener("appinstalled", function () {
+    deferredInstallPrompt = null;
+    var bar = document.getElementById("homeInstallBanner");
+    if (bar) bar.style.display = "none";
+    showBookToast("✅ 已成功添加到手机桌面！");
+  });
+
+  function openInstallGuide() {
+    var modal = document.getElementById("installModal");
+    var stepsEl = document.getElementById("installSteps");
+    var titleEl = document.getElementById("installModalTitle");
+    if (!modal || !stepsEl) return;
+
+    var ua = navigator.userAgent || "";
+    var isWeChat = /MicroMessenger/i.test(ua);
+    var isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    var steps = [];
+
+    if (isWeChat) {
+      titleEl.textContent = "微信内添加到手机桌面";
+      steps = [
+        "点击微信右上角的 <b>「⋯」</b> 按钮。",
+        "在弹出的菜单中，选择 <b>「在浏览器打开」</b>（苹果选 Safari，安卓选系统浏览器/Chrome）。",
+        "在浏览器打开本页面后，点击页面上的 <b>「📲 添加到桌面」</b> 即可生成图标。"
+      ];
+    } else if (isIOS) {
+      titleEl.textContent = "苹果手机添加到主屏幕";
+      steps = [
+        "点击 Safari 浏览器底部正中间的 <b>「分享 ⎋」</b> 图标（方框带向上箭头）。",
+        "在弹出菜单中向上滑动，找到并点击 <b>「添加到主屏幕」</b>。",
+        "点击右上角 <b>「添加」</b>，桌面就会出现 <b>「背负十架」</b> 图标。"
+      ];
+    } else {
+      titleEl.textContent = "添加到手机桌面";
+      steps = [
+        "点击浏览器底部或右上角的 <b>「菜单 ⋮ / ☰」</b> 按钮。",
+        "在菜单中选择 <b>「添加到主屏幕」</b>、<b>「添加到桌面」</b> 或 <b>「安装应用」</b>。",
+        "点击确认后，手机桌面就会生成 <b>「背负十架」</b> 快捷图标。"
+      ];
+    }
+
+    stepsEl.innerHTML = steps.map(function (txt, idx) {
+      return '<div class="install-step"><span class="install-step-num">' + (idx + 1) + "</span><div>" + txt + "</div></div>";
+    }).join("");
+    modal.classList.add("open");
+    modal.setAttribute("aria-hidden", "false");
+  }
+
+  function triggerAddToHome() {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      deferredInstallPrompt.userChoice.then(function (choice) {
+        if (choice && choice.outcome === "accepted") {
+          showBookToast("✅ 正在添加到手机桌面……");
+        }
+        deferredInstallPrompt = null;
+      }).catch(function () {
+        openInstallGuide();
+      });
+    } else {
+      openInstallGuide();
+    }
+  }
 
   /* ---------------- 工具与存储 ---------------- */
   function esc(s) {
@@ -254,6 +336,16 @@
       modal.setAttribute("aria-hidden", "false");
       document.body.style.overflow = "hidden";
     };
+    var instModal = document.getElementById("installModal");
+    if (instModal) {
+      function closeInst() {
+        instModal.classList.remove("open");
+        instModal.setAttribute("aria-hidden", "true");
+      }
+      document.getElementById("installClose").onclick = closeInst;
+      document.getElementById("installOkBtn").onclick = closeInst;
+      instModal.onclick = function (e) { if (e.target === instModal) closeInst(); };
+    }
   })();
 
   /* ---------------- 首页 ---------------- */
@@ -293,6 +385,17 @@
         '</div><span class="rc-go">续读 →</span></a>';
     }
 
+    if (!isStandaloneMode()) {
+      html += '<div class="install-banner" id="homeInstallBanner">' +
+        '<div class="install-banner-left">' +
+          '<img src="icons/icon-192.png" alt="背负十架" class="install-mini-icon">' +
+          '<div class="install-banner-text"><b>把「背负十架」放到手机桌面</b><span>像 App 一样一键打开，随时接着读</span></div>' +
+        '</div>' +
+        '<button type="button" class="btn gold sm" id="homeInstallBtn">' +
+        (deferredInstallPrompt ? "📲 一键添加到桌面" : "📲 添加到桌面") + "</button>" +
+      "</div>";
+    }
+
     html += '<h2 class="section-title">十周章节</h2><div class="grid">';
     CH.forEach(function (c) {
       var n = c.week_num;
@@ -312,6 +415,8 @@
     });
     html += "</div>";
     app.innerHTML = html;
+    var instBtn = document.getElementById("homeInstallBtn");
+    if (instBtn) instBtn.onclick = triggerAddToHome;
   }
 
   /* ---------------- 全文阅读器（精确段落断点续读 + 小节目录 + 夜间模式） ---------------- */
@@ -619,6 +724,8 @@
     });
     html += "</div>";
     app.innerHTML = html;
+    var instBtn = document.getElementById("homeInstallBtn");
+    if (instBtn) instBtn.onclick = triggerAddToHome;
   }
 
   /* ---------------- 进度页（全文进度 + 测试 + 行动打卡） ---------------- */

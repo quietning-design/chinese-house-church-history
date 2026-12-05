@@ -47,6 +47,22 @@
     <div class="focus-body" id="focusBody"></div>
   </div>
 
+  <!-- 添加到手机桌面引导弹窗 -->
+  <div class="install-modal-mask" id="installModal" aria-hidden="true">
+    <div class="install-sheet" role="dialog" aria-modal="true" aria-labelledby="installModalTitle">
+      <div class="install-sheet-head">
+        <img src="icons/icon-192.png" alt="背负十架图标" class="install-app-icon">
+        <div>
+          <b id="installModalTitle">添加到手机桌面</b>
+          <p class="install-sub">生成桌面图标，下次像 App 一样一键打开</p>
+        </div>
+        <button type="button" class="install-close" id="installClose" aria-label="关闭">✕</button>
+      </div>
+      <div class="install-steps" id="installSteps"></div>
+      <button type="button" class="btn primary install-done-btn" id="installOkBtn">我知道了</button>
+    </div>
+  </div>
+
   <!-- 页面底端常驻导航栏（移动端友好，沉浸式体验） -->
   <nav class="bottom-nav">
     <a href="#/" class="nav-item">
